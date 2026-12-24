@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Lock, User, LogIn, AlertCircle } from 'lucide-react';
+import { Lock, Mail, LogIn, AlertCircle } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,29 +9,26 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ROUTE_PATHS } from '@/lib/index';
 
 export default function AdminLogin() {
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setIsLoading(true);
 
-    // Simulate a small delay for better UX
-    setTimeout(() => {
-      const success = login(username, password);
-      setIsLoading(false);
+    const result = await login(email, password);
+    setIsLoading(false);
 
-      if (success) {
-        navigate(ROUTE_PATHS.ADMIN);
-      } else {
-        setError('Invalid username or password');
-      }
-    }, 300);
+    if (result.ok) {
+      navigate(ROUTE_PATHS.ADMIN);
+    } else {
+      setError(result.error);
+    }
   };
 
   return (
@@ -66,17 +63,18 @@ export default function AdminLogin() {
               )}
 
               <div className="space-y-2">
-                <label htmlFor="username" className="text-sm font-medium">
-                  Username
+                <label htmlFor="email" className="text-sm font-medium">
+                  Email
                 </label>
                 <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                   <Input
-                    id="username"
-                    type="text"
-                    placeholder="Enter username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
+                    id="email"
+                    type="email"
+                    autoComplete="username"
+                    placeholder="Enter admin email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
                     className="pl-10"
                     required
                     autoFocus
@@ -120,15 +118,6 @@ export default function AdminLogin() {
                 )}
               </Button>
             </form>
-
-            <div className="mt-6 p-4 rounded-lg bg-muted/50 border border-border">
-              <p className="text-xs text-muted-foreground text-center">
-                <strong>Default credentials:</strong> admin / admin123
-              </p>
-              <p className="text-xs text-muted-foreground text-center mt-1">
-                Please change these in production!
-              </p>
-            </div>
           </CardContent>
         </Card>
       </motion.div>

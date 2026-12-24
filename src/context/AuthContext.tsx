@@ -1,54 +1,59 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { supabase } from '@/lib/supabase';
+import { checkIsAdmin, signInAdmin, type AuthClient, type SignInResult } from '@/lib/adminAuth';
 
 interface AuthContextType {
   isAuthenticated: boolean;
   isAdmin: boolean;
-  login: (username: string, password: string) => boolean;
-  logout: () => void;
+  isLoading: boolean;
+  login: (email: string, password: string) => Promise<SignInResult>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Simple admin credentials (in production, this should be handled by a backend)
-const ADMIN_CREDENTIALS = {
-  username: 'admin',
-  password: 'admin123', // Change this in production!
-};
+const client = supabase as unknown as AuthClient | null;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
-  // Check if user is already logged in (from localStorage)
+  // Restore the Supabase session and re-check the admin role with the database.
   useEffect(() => {
-    const authStatus = localStorage.getItem('adminAuth');
-    if (authStatus === 'true') {
-      setIsAuthenticated(true);
-      setIsAdmin(true);
-    }
+    let active = true;
+    const refresh = async () => {
+      const admin = await checkIsAdmin(client).catch(() => false);
+      if (!active) return;
+      setIsAuthenticated(admin);
+      setIsAdmin(admin);
+      setIsLoading(false);
+    };
+    refresh();
+    const sub = supabase?.auth.onAuthStateChange(() => {
+      setTimeout(refresh, 0);
+    });
+    return () => {
+      active = false;
+      sub?.data.subscription.unsubscribe();
+    };
   }, []);
 
-  const login = (username: string, password: string): boolean => {
-    if (
-      username === ADMIN_CREDENTIALS.username &&
-      password === ADMIN_CREDENTIALS.password
-    ) {
-      setIsAuthenticated(true);
-      setIsAdmin(true);
-      localStorage.setItem('adminAuth', 'true');
-      return true;
-    }
-    return false;
+  const login = async (email: string, password: string): Promise<SignInResult> => {
+    const result = await signInAdmin(client, email, password);
+    setIsAuthenticated(result.ok);
+    setIsAdmin(result.ok);
+    return result;
   };
 
-  const logout = () => {
+  const logout = async () => {
+    await supabase?.auth.signOut();
     setIsAuthenticated(false);
     setIsAdmin(false);
-    localStorage.removeItem('adminAuth');
   };
 
   return (
-    <AuthContext.Provider value={{ isAuthenticated, isAdmin, login, logout }}>
+    <AuthContext.Provider value={{ isAuthenticated, isAdmin, isLoading, login, logout }}>
       {children}
     </AuthContext.Provider>
   );
@@ -61,4 +66,3 @@ export function useAuth() {
   }
   return context;
 }
-
