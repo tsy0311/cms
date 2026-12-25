@@ -2,6 +2,7 @@ import { useState, useRef } from 'react';
 import { Upload, FileText, CheckCircle, AlertCircle, X, Loader2, Info } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import * as XLSX from 'xlsx';
+import { assertSheetBounds, MAX_UPLOAD_ROWS, validateUpload } from '../lib/excelLimits';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -43,11 +44,10 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
 
   const validateAndSetFile = (selectedFile: File) => {
     setError(null);
-    const validExtensions = ['.xlsx', '.xls', '.csv'];
-    const fileExtension = selectedFile.name.substring(selectedFile.name.lastIndexOf('.')).toLowerCase();
-    
-    if (!validExtensions.includes(fileExtension)) {
-      setError('Please upload a valid Excel or CSV file (.xlsx, .xls, .csv)');
+    const validationError = validateUpload(selectedFile);
+    if (validationError) {
+      setFile(null);
+      setError(validationError);
       return;
     }
 
@@ -205,6 +205,8 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
   };
 
   const parseExcelFile = async (file: File): Promise<Product[]> => {
+    const invalidFile = validateUpload(file);
+    if (invalidFile) throw new Error(invalidFile);
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       
@@ -221,7 +223,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
           let jsonData: any[][];
           
           // Check if it's a CSV file
-          if (file.name.endsWith('.csv')) {
+          if (file.name.toLowerCase().endsWith('.csv')) {
             console.log('Parsing CSV file...');
             // Parse CSV file - data is already text
             let text = typeof data === 'string' ? data : '';
@@ -232,6 +234,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             }
             
             const lines = text.split(/\r?\n/).filter(line => line.trim());
+            assertSheetBounds(lines.length);
             
             if (lines.length === 0) {
               reject(new Error('CSV file is empty'));
@@ -265,20 +268,28 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
                 }
               }
               result.push(current.trim());
+              assertSheetBounds(0, result.length);
               return result;
             });
             
             console.log(`Parsed CSV: ${lines.length} lines, first row:`, jsonData[0]);
           } else {
             // Parse Excel file
-            const workbook = XLSX.read(data, { type: 'binary' });
+            const workbook = XLSX.read(data, { type: 'binary', sheetRows: MAX_UPLOAD_ROWS + 1, sheets: 0 });
             const firstSheetName = workbook.SheetNames[0];
             const worksheet = workbook.Sheets[firstSheetName];
             
+            if (!worksheet) throw new Error('File has no worksheets');
+            const range = worksheet['!fullref'] ?? worksheet['!ref'];
+            if (range) {
+              const decoded = XLSX.utils.decode_range(range);
+              assertSheetBounds(decoded.e.r - decoded.s.r + 1, decoded.e.c - decoded.s.c + 1);
+            }
             // Convert to JSON - get all rows
             jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' }) as any[][];
           }
           
+          assertSheetBounds(jsonData.length);
           if (jsonData.length < 2) {
             reject(new Error('Excel file must have at least a header row and one data row'));
             return;
@@ -532,7 +543,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
       };
 
       // Read as text for CSV, binary for Excel
-      if (file.name.endsWith('.csv')) {
+      if (file.name.toLowerCase().endsWith('.csv')) {
         try {
           reader.readAsText(file, 'UTF-8');
         } catch (error) {
@@ -624,7 +635,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
           <div className="space-y-2">
             <h3 className="text-xl font-semibold">Bulk Upload Toys</h3>
             <p className="text-muted-foreground text-sm max-w-xs">
-              Drag and drop your Excel (.xlsx) or CSV file here to import multiple products at once.
+              Drag and drop an Excel or CSV file (maximum 5 MB and 10,000 rows).
             </p>
           </div>
           <Button 
