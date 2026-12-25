@@ -2,6 +2,7 @@ import { useState, useRef } from 'react';
 import { Upload, FileText, CheckCircle, AlertCircle, X, Loader2, Info } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import * as XLSX from 'xlsx';
+import { assertSheetBounds, readBoundedWorkbook, validateUpload } from '../lib/excelLimits';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -43,11 +44,10 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
 
   const validateAndSetFile = (selectedFile: File) => {
     setError(null);
-    const validExtensions = ['.xlsx', '.xls', '.csv'];
-    const fileExtension = selectedFile.name.substring(selectedFile.name.lastIndexOf('.')).toLowerCase();
-    
-    if (!validExtensions.includes(fileExtension)) {
-      setError('Please upload a valid Excel or CSV file (.xlsx, .xls, .csv)');
+    const validationError = validateUpload(selectedFile);
+    if (validationError) {
+      setFile(null);
+      setError(validationError);
       return;
     }
 
@@ -145,7 +145,6 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
     // If it starts with /, it's a public folder path (valid in Vite/React)
     // Paths like /product_images/image_row_0008.jpg refer to public/product_images/
     if (trimmedPath.startsWith('/')) {
-      console.log(`Using public folder image: ${trimmedPath}`);
       return trimmedPath;
     }
     
@@ -153,7 +152,6 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
     // e.g., "product_images/image.jpg" -> "/product_images/image.jpg"
     if (trimmedPath.includes('product_images/') || trimmedPath.includes('images/')) {
       const publicPath = trimmedPath.startsWith('/') ? trimmedPath : `/${trimmedPath}`;
-      console.log(`Converting to public path: ${publicPath}`);
       return publicPath;
     }
     
@@ -162,12 +160,10 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
       // Remove ./ or ../ and add leading slash
       const cleanPath = trimmedPath.replace(/^\.\.?\//, '');
       const publicPath = `/${cleanPath}`;
-      console.log(`Converting relative path to public: ${publicPath}`);
       return publicPath;
     }
     
     // Default placeholder image for unrecognized paths
-    console.warn(`Unrecognized image path format: ${imagePath}. Using placeholder.`);
     return 'https://images.unsplash.com/photo-1564429238817-393bd4286b2d?auto=format&fit=crop&q=80&w=800';
   };
 
@@ -205,6 +201,8 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
   };
 
   const parseExcelFile = async (file: File): Promise<Product[]> => {
+    const invalidFile = validateUpload(file);
+    if (invalidFile) throw new Error(invalidFile);
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       
@@ -216,13 +214,11 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             return;
           }
 
-          console.log(`Reading file: ${file.name}, size: ${file.size} bytes, type: ${file.type}`);
 
           let jsonData: any[][];
           
           // Check if it's a CSV file
-          if (file.name.endsWith('.csv')) {
-            console.log('Parsing CSV file...');
+          if (file.name.toLowerCase().endsWith('.csv')) {
             // Parse CSV file - data is already text
             let text = typeof data === 'string' ? data : '';
             
@@ -232,6 +228,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             }
             
             const lines = text.split(/\r?\n/).filter(line => line.trim());
+            assertSheetBounds(lines.length);
             
             if (lines.length === 0) {
               reject(new Error('CSV file is empty'));
@@ -265,20 +262,16 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
                 }
               }
               result.push(current.trim());
+              assertSheetBounds(0, result.length);
               return result;
             });
             
-            console.log(`Parsed CSV: ${lines.length} lines, first row:`, jsonData[0]);
           } else {
             // Parse Excel file
-            const workbook = XLSX.read(data, { type: 'binary' });
-            const firstSheetName = workbook.SheetNames[0];
-            const worksheet = workbook.Sheets[firstSheetName];
-            
-            // Convert to JSON - get all rows
-            jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' }) as any[][];
+            jsonData = readBoundedWorkbook(data as string | ArrayBuffer);
           }
           
+          assertSheetBounds(jsonData.length);
           if (jsonData.length < 2) {
             reject(new Error('Excel file must have at least a header row and one data row'));
             return;
@@ -295,29 +288,14 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             if (rowStr.includes('名称') || rowStr.includes('价格') || rowStr.includes('产品图') || 
                 rowStr.includes('序号') || rowStr.includes('数量')) {
               headerRowIndex = i;
-              console.log(`Found header row at index ${i}:`, row);
               break;
             }
           }
           
-          // If no header found, assume first row is header
-          if (headerRowIndex === 0 && jsonData.length > 0) {
-            const firstRow = jsonData[0] as any[];
-            const firstRowStr = firstRow?.map(cell => String(cell || '').trim()).join(' ') || '';
-            if (!firstRowStr.includes('名称') && !firstRowStr.includes('价格')) {
-              console.warn('Header row not found, using first row as header');
-            }
-          }
-
           // Get headers from the found header row
           const headerRow = jsonData[headerRowIndex] as any[];
           const headers = headerRow.map(h => normalizeColumnName(String(h || '')));
 
-          console.log('Found headers:', headers);
-          console.log('Original header row:', headerRow);
-          console.log('Header row index:', headerRowIndex);
-          console.log('Total rows in file:', jsonData.length);
-          console.log('Total rows to process:', jsonData.length - headerRowIndex - 1);
           
           // Get data rows (skip header row and any empty rows before it)
           const rows = jsonData.slice(headerRowIndex + 1) as any[][];
@@ -370,9 +348,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             if (!name || name === 'Product' || name.length < 2) {
               skippedCount++;
               skipReasons['no_name'] = (skipReasons['no_name'] || 0) + 1;
-              if (i < 3) {
-                console.warn(`Skipping row ${i + 1}: No valid name found. Row data:`, row);
-              }
+
               continue; // Skip if no valid name
             }
 
@@ -396,17 +372,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
               (row && row.length > 9 ? row[9] : null) || // Column J (建议价) is index 9
               '0'
             ).trim();
-            
-            // Debug logging for first few products
-            if (i < 3) {
-              console.log(`Row ${i + 1} - Price extraction:`, {
-                'rowData.price': rowData.price,
-                'rowData[价格]': rowData['价格'],
-                'row[5]': (row && row.length > 5 ? row[5] : 'N/A'),
-                'row length': row?.length || 0,
-                'final priceStr': priceStr
-              });
-            }
+
             
             // Handle formulas (like =G8*F8) - skip them and use 0
             if (priceStr.startsWith('=')) {
@@ -419,16 +385,8 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             
             // Convert CNY to MYR (Malaysian Ringgit)
             const price = convertCNYToMYR(priceCNY);
+
             
-            // Log conversion for first few products
-            if (i < 3) {
-              console.log(`Price conversion: ${priceCNY} CNY → ${price} MYR`);
-            }
-            
-            // Allow 0 price but log warning for first few
-            if (price <= 0 && i < 3) {
-              console.warn(`Product "${name}" has price 0. Original value: "${rowData['价格'] || row[5]}"`);
-            }
 
             // Category - not in CSV, set default to 'Educational'
             const categoryStr = String(rowData.category || 'Clothing').trim();
@@ -450,16 +408,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             // Remove non-numeric characters
             stockStr = stockStr.replace(/[^0-9]/g, '');
             const stock = parseInt(stockStr) || 0;
-            
-            // Debug logging for first few products
-            if (i < 3) {
-              console.log(`Row ${i + 1} - Stock extraction:`, {
-                'rowData.stock': rowData.stock,
-                'rowData[数量]': rowData['数量'],
-                'row[6]': row[6],
-                'final stock': stock
-              });
-            }
+
 
             // Get image - might be empty, use placeholder if needed
             const imagePath = String(
@@ -467,18 +416,10 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
               row[1] || // Column B (产品图) is typically index 1
               ''
             ).trim();
-            
-            // Log image path for debugging
-            if (imagePath) {
-              console.log(`Product "${name}": Image path = "${imagePath}"`);
-            }
+
             
             const image = processImagePath(imagePath);
-            
-            // Log final image URL
-            if (imagePath && image !== imagePath) {
-              console.log(`  → Processed to: "${image}"`);
-            }
+
 
             const product: Product = {
               id: `bulk-${Date.now()}-${i}-${Math.random().toString(36).substr(2, 9)}`,
@@ -492,23 +433,11 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
               reviewsCount: Math.floor(Math.random() * 100),
               isFeatured: Math.random() > 0.7, // 30% chance of being featured
             };
-            
-            // Debug logging for first few products
-            if (i < 3) {
-              console.log(`Product ${i + 1} created:`, {
-                name,
-                price: `${price} MYR (from ${priceCNY} CNY)`,
-                stock,
-                category,
-                image: image.substring(0, 50) + '...'
-              });
-            }
+
 
             products.push(product);
           }
 
-          console.log(`Parsed ${products.length} products, skipped ${skippedCount} rows`);
-          console.log('Skip reasons:', skipReasons);
 
           if (products.length === 0) {
             const errorMsg = `No valid products found in the Excel file. 
@@ -521,18 +450,16 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
 
           resolve(products);
         } catch (error) {
-          console.error('Error parsing Excel:', error);
           reject(error);
         }
       };
 
       reader.onerror = (error) => {
-        console.error('FileReader error:', error);
         reject(new Error(`Failed to read file: ${error}`));
       };
 
       // Read as text for CSV, binary for Excel
-      if (file.name.endsWith('.csv')) {
+      if (file.name.toLowerCase().endsWith('.csv')) {
         try {
           reader.readAsText(file, 'UTF-8');
         } catch (error) {
@@ -580,7 +507,6 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
       setUploading(false);
       setProgress(0);
     } catch (err) {
-      console.error('Upload error:', err);
       const errorMessage = err instanceof Error ? err.message : 'Failed to process file. Please ensure the data format is correct.';
       setError(errorMessage);
       setUploading(false);
@@ -624,7 +550,7 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
           <div className="space-y-2">
             <h3 className="text-xl font-semibold">Bulk Upload Toys</h3>
             <p className="text-muted-foreground text-sm max-w-xs">
-              Drag and drop your Excel (.xlsx) or CSV file here to import multiple products at once.
+              Drag and drop an Excel or CSV file (maximum 5 MB and 10,000 rows).
             </p>
           </div>
           <Button 
