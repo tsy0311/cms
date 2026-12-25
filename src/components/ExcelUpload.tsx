@@ -292,13 +292,6 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             }
           }
           
-          // If no header found, assume first row is header
-          if (headerRowIndex === 0 && jsonData.length > 0) {
-            const firstRow = jsonData[0] as any[];
-            const firstRowStr = firstRow?.map(cell => String(cell || '').trim()).join(' ') || '';
-
-          }
-
           // Get headers from the found header row
           const headerRow = jsonData[headerRowIndex] as any[];
           const headers = headerRow.map(h => normalizeColumnName(String(h || '')));
@@ -394,8 +387,6 @@ export function ExcelUpload({ onUpload }: ExcelUploadProps) {
             const price = convertCNYToMYR(priceCNY);
 
             
-            // Allow 0 price but log warning for first few
-
 
             // Category - not in CSV, set default to 'Educational'
             const categoryStr = String(rowData.category || 'Clothing').trim();
