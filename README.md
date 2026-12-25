@@ -37,4 +37,6 @@ The admin dashboard uses Supabase Auth. The admin role is checked in the databas
 3. Create the admin user in Supabase Auth, then in the SQL editor:
    `insert into public.admin_users (user_id) values ('<auth user uuid>');`
 
+Toolchain: use Node.js 22.12+ (22.x), 24.x, or 26+ for both build and tests.
+Install from the lockfile with `npm ci --ignore-scripts`.
 Tests: `npm test` (unit tests and RLS policy tests on an in-process Postgres).
