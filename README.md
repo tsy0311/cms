@@ -25,3 +25,16 @@
 # 接入后端接口
 - 当需要新增接口或者操作 supabase 时，需要先在 src/api 新增对应 api 文件，并导出对应的数据类型，可以参考 src/demo.ts 文件，如果是 supabase 还需要做好实现
 - 前端与 supabase 做实现时，都需要完全按照数据类型进行实现，尽可能避免修改定好的数据类型，如果出现修改，需要检查所有引用该类型的文件
+
+## Admin access (Supabase Auth)
+
+The admin dashboard uses Supabase Auth. The admin role is checked in the database
+(`public.is_admin()`), and row level security allows product writes only for admins.
+
+1. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`
+   (anon / publishable key only; the build refuses a service-role or secret key).
+2. Apply `supabase/migrations/` to the project (`supabase db push`).
+3. Create the admin user in Supabase Auth, then in the SQL editor:
+   `insert into public.admin_users (user_id) values ('<auth user uuid>');`
+
+Tests: `npm test` (unit tests and RLS policy tests on an in-process Postgres).

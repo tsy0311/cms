@@ -1,11 +1,12 @@
 // vite.config.ts
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 import tailwindcss from '@tailwindcss/vite';
 import fs from 'node:fs/promises';
 import nodePath from 'node:path';
 import { componentTagger } from 'lovable-tagger';
 import path from "path";
+import { assertPublicKey } from './src/lib/adminAuth';
 
 import { parse } from '@babel/parser';
 import _traverse from '@babel/traverse';
@@ -207,6 +208,10 @@ function cdnPrefixImages(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
+  // Fail the build if a privileged Supabase key was put in a browser-exposed variable.
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  if (env.VITE_SUPABASE_ANON_KEY) assertPublicKey(env.VITE_SUPABASE_ANON_KEY);
+
   return {
     server: {
       host: "::",
