@@ -38,3 +38,16 @@ describe('actual XLSX worksheets', () => {
     expect(readBoundedWorkbook(workbook(rows))).toEqual(rows);
   });
 });
+
+describe('spreadsheet library', () => {
+  it('is not older than the fixed release', () => {
+    expect(XLSX.version.localeCompare('0.20.3', undefined, { numeric: true })).toBeGreaterThanOrEqual(0);
+  });
+  it('reads a sheet named __proto__ without changing Object.prototype', () => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['__proto__'], ['value']]), '__proto__');
+    const before = Object.getOwnPropertyNames(Object.prototype);
+    expect(readBoundedWorkbook(XLSX.write(book, { bookType: 'xlsx', type: 'binary' }))).toEqual([['__proto__'], ['value']]);
+    expect(Object.getOwnPropertyNames(Object.prototype)).toEqual(before);
+  });
+});
